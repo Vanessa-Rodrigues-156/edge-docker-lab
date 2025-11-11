@@ -1,0 +1,37 @@
+version: "3.8"
+services:
+  supervisor:
+    build: ./supervisor
+    container_name: sup_edge_lab
+    depends_on:
+      - realtime
+      - besteffort
+      - cloud
+    volumes:
+      - ./logs:/app/logs
+    # small restart policy so students can rerun quickly
+    restart: "no"
+  realtime:
+    build: ./realtime
+    container_name: realtime_edge
+    cpus: "0.5"
+    volumes:
+      - ./logs:/app/logs
+    ports:
+      - "5000:5000"
+  besteffort:
+    build: ./besteffort
+    container_name: besteffort_edge
+    cpus: "1.5"
+    volumes:
+      - ./logs:/app/logs
+    ports:
+      - "5002:5002"
+  cloud:
+    build: ./cloud
+    container_name: cloud_edge
+    cpus: "1.0"
+    volumes:
+      - ./logs:/app/logs
+    ports:
+      - "5001:5001"
