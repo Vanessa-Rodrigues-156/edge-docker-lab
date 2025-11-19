@@ -9,7 +9,6 @@ services:
       - cloud
     volumes:
       - ./logs:/app/logs
-    # small restart policy so students can rerun quickly
     restart: "no"
   realtime:
     build: ./realtime

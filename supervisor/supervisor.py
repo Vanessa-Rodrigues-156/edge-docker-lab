@@ -10,9 +10,9 @@ LOG = "/app/logs/supervisor_log.csv"
 REALTIME = "http://realtime:5000/process"
 CLOUD = "http://cloud:5001/process"
 
-# finite iterations so the lab finishes in class
-ITERATIONS = 200
-OFFLOAD_THRESHOLD = 70.0  # percent CPU
+
+ITERATIONS = 200 #limit cause infinite loop me nahi jana chahiye.
+OFFLOAD_THRESHOLD = 70.0  # percent CPU  for offload threshold
 SLEEP_BETWEEN = 0.2  # seconds
 
 os.makedirs('/app/logs', exist_ok=True)
