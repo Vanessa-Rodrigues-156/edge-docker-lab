@@ -1,10 +1,15 @@
 from pathlib import Path
+import csv
 import pandas as pd
 import matplotlib.pyplot as plt
 
 ROOT = Path(__file__).resolve().parent
 LOG_DIR = ROOT / 'logs'
 SUPERVISOR_LOG = LOG_DIR / 'supervisor_log.csv'
+
+NEW_COLUMNS = ['ts', 'iteration', 'task', 'priority', 'cpu_percent', 'decision',
+               'latency_sec', 'dest', 'payload_size', 'task_type']
+LEGACY_COLUMNS = ['ts', 'cpu_percent', 'decision', 'latency_sec', 'dest', 'payload_size']
 
 
 def _rename_payload_column(df: pd.DataFrame) -> pd.DataFrame:
@@ -17,14 +22,55 @@ def _rename_payload_column(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+def _load_rows(path: Path) -> list[dict]:
+    rows: list[dict] = []
+    with path.open() as fh:
+        reader = csv.reader(fh)
+        for raw in reader:
+            if not raw:
+                continue
+            if raw[0].startswith('ts'):
+                # Header row (possibly glued to the first sample). Skip, real rows follow.
+                continue
+            if len(raw) >= len(NEW_COLUMNS):
+                row = dict(zip(NEW_COLUMNS, raw[:len(NEW_COLUMNS)]))
+            elif len(raw) >= len(LEGACY_COLUMNS):
+                legacy = dict(zip(LEGACY_COLUMNS, raw[:len(LEGACY_COLUMNS)]))
+                row = {
+                    'ts': legacy['ts'],
+                    'iteration': None,
+                    'task': 'legacy',
+                    'priority': 'legacy',
+                    'cpu_percent': legacy['cpu_percent'],
+                    'decision': legacy['decision'],
+                    'latency_sec': legacy['latency_sec'],
+                    'dest': legacy['dest'],
+                    'payload_size': legacy.get('payload_size'),
+                    'task_type': 'legacy',
+                }
+            else:
+                continue
+            rows.append(row)
+    return rows
+
+
 def load_supervisor_log(path: Path) -> pd.DataFrame:
-    data = pd.read_csv(path)
+    rows = _load_rows(path)
+    if not rows:
+        return pd.DataFrame(columns=NEW_COLUMNS)
+    data = pd.DataFrame(rows)
     data = _rename_payload_column(data)
     data['ts'] = pd.to_datetime(data['ts'], errors='coerce')
+    data['iteration'] = pd.to_numeric(data.get('iteration'), errors='coerce')
     latency_sec = pd.to_numeric(data['latency_sec'], errors='coerce')
     data['latency_ms'] = latency_sec.replace(-1, pd.NA) * 1000
     data['cpu_percent'] = pd.to_numeric(data['cpu_percent'], errors='coerce')
-    data['decision'] = data['decision'].astype('category')
+    if 'decision' in data:
+        data['decision'] = data['decision'].astype('category')
+    if 'task' in data:
+        data['task'] = data['task'].astype('category')
+    if 'priority' in data:
+        data['priority'] = data['priority'].astype('category')
     return data.dropna(subset=['ts'])
 
 
@@ -32,7 +78,7 @@ def print_summary(df: pd.DataFrame) -> None:
     if df.empty:
         print('No supervisor samples to summarize.')
         return
-    summary = df.groupby('decision')['latency_ms'].agg(
+    summary = df.groupby('decision', observed=True)['latency_ms'].agg(
         samples='count',
         mean_ms='mean',
         median_ms='median',
@@ -41,6 +87,16 @@ def print_summary(df: pd.DataFrame) -> None:
     ).round(2)
     print('\nSummary by decision (ms):')
     print(summary)
+    if 'task' in df.columns:
+        task_summary = df.groupby(['task', 'decision'], observed=True)['latency_ms'].agg(
+            samples='count',
+            mean_ms='mean'
+        ).round(2)
+        offload_ratio = df.groupby('task', observed=True)['decision'].apply(lambda s: (s == 'offload').mean()).round(2)
+        print('\nPer-task decision breakdown:')
+        print(task_summary)
+        print('\nOffload ratio by task:')
+        print(offload_ratio)
 
 
 def plot_box(df: pd.DataFrame, output: Path) -> None:
@@ -87,7 +143,7 @@ def plot_multiview(df: pd.DataFrame, output: Path) -> None:
 
     # Decision distribution and mean latency
     ax = axes[1, 0]
-    stats = df.groupby('decision')['latency_ms'].agg(['count', 'mean']).sort_values('mean')
+    stats = df.groupby('decision', observed=True)['latency_ms'].agg(['count', 'mean']).sort_values('mean')
     bars = ax.bar(stats.index.astype(str), stats['count'], color='steelblue')
     ax.set_ylabel('Samples')
     ax.set_title('Decision volume and mean latency')
@@ -98,11 +154,18 @@ def plot_multiview(df: pd.DataFrame, output: Path) -> None:
 
     # Latency distribution per decision
     ax = axes[1, 1]
-    for idx, decision in enumerate(decisions):
-        grp = df[df['decision'] == decision]
-        color = colors[idx % len(colors)]
-        ax.hist(grp['latency_ms'].dropna(), bins=20, alpha=0.4, color=color, label=str(decision))
-    ax.set_title('Latency distribution')
+    if 'task' in df.columns:
+        for idx, task in enumerate(df['task'].dropna().unique()):
+            grp = df[df['task'] == task]
+            color = colors[idx % len(colors)]
+            ax.hist(grp['latency_ms'].dropna(), bins=20, alpha=0.4, color=color, label=str(task))
+        ax.set_title('Latency distribution by task')
+    else:
+        for idx, decision in enumerate(decisions):
+            grp = df[df['decision'] == decision]
+            color = colors[idx % len(colors)]
+            ax.hist(grp['latency_ms'].dropna(), bins=20, alpha=0.4, color=color, label=str(decision))
+        ax.set_title('Latency distribution')
     ax.set_xlabel('Latency (ms)')
     ax.set_ylabel('Samples')
     ax.legend(fontsize=8)
